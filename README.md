@@ -1,7 +1,8 @@
 # Desk Annunciator Panel
 
-A smaller version of alarm panels found in Main Control Rooms of Nuclear Power Plants. Has 12 backlit alarm tiles, a seven segment display (8 digits) and ACK, RESET and TEST buttons. It is controlled by a Raspberry Pi Pico WH and shows live radiation readings from my [Wi-Fi Geiger Counter](https://github.com/atomicra1n/wifi-geiger-counter) which I made in Week 1 of Half Life. The alarm tiles light up when a problem occurs to notify me and play a sound.
+A smaller version of alarm panels found in Main Control Rooms of Nuclear Power Plants. Has 12 backlit alarm tiles, a seven segment display (8 digits) and ACK, RESET and TEST buttons. It is controlled by a Raspberry Pi Pico 2 WH and shows live radiation readings from my [Wi-Fi Geiger Counter](https://github.com/atomicra1n/wifi-geiger-counter) which I made in Week 1 of Half Life. The alarm tiles light up when a problem occurs to notify me and play a sound.
 
+![Finished annunciator panel](images/final.png)
 <img width="1637" height="1415" alt="image" src="https://github.com/user-attachments/assets/6eda8c45-0fc9-4cf8-bb7a-227443a26130" />
 <img width="2465" height="1705" alt="image" src="https://github.com/user-attachments/assets/238c71fd-28f2-491d-be54-8f4e40314bde" />
 <img width="1784" height="1783" alt="image" src="https://github.com/user-attachments/assets/e40e2252-5631-4cbe-a875-753647a55f28" />
@@ -11,7 +12,7 @@ A smaller version of alarm panels found in Main Control Rooms of Nuclear Power P
 ## Features
 
 - 12 alarm tiles with LEDs of three colors, red for critical alerts, yellow for warnings and white for reminders and general info.
-- Proper annunciator sequence, new alarm flashes fast and creates sound, ACK makes the flashing steady and when condition is cleared it flashes slowly until RESET is pressed after which it stops being lit.
+- Proper annunciator sequence, new alarm flashes fast and creates sound, ACK makes the flashing steady and when condition is cleared it flashes slowly until RESET is pressed after which it stops being lit. White tiles do not have an alarm sound as they are purely informative.
 - TEST button lights up all tiles
 - Seven segment display with 8 digits showing CPM and radiation levels in microSieverts/h from my Geiger project
 - Demo mode for simulating alarms
@@ -23,7 +24,7 @@ I've always loved nuclear energy and worked on many projects related to it. Annu
 
 ## Functionality
 
-- The RPi Pico WH connects to Wi-Fi and checks the Geiger Counter's /api/data endpoint every 5 seconds to get the CPM, uSv/h, voltage status, counts and Wi-Fi signal
+- The RPi Pico 2 WH connects to Wi-Fi and checks the Geiger Counter's /api/data endpoint every 5 seconds to get the CPM, uSv/h, voltage status, counts and Wi-Fi signal
 - Two shift registers drive the 12 tile LEDs. They run at 3.3V, and turn on yellow and red LEDs with a LOW output.
 - White LEDs need 2.9V which is too close to 3.3V to work well, so they run from 5V via 2N3904 transistors. This means their logic is flipped.
 - The MAX7219 display module needs 3.5V for a HIGH logic, yet our RPi only outputs 3.3V, so I made level shifters from three 2N3904 transistors. The signal is inverted, so the firmware must also send it inverted.
@@ -36,7 +37,7 @@ Red tiles: RAD HIGH, RAD HI-HI, HV FAULT, TUBE FAIL
 Yellow tiles: RATE RISE, COMM LOST, WIFI WEAK, API ERROR
 White tiles: WK REVIEWS, WK LESSONS, ANKI DUE, RAIN TODAY
 
-I study Japanese and use many services to learn Kanji, vocabulary and grammar every day. As such, for the white tiles, I added tiles to notify me when I need to do some work on these services (WaniKani and Anki). However, as it would be a bit trickier to test, I only laid the foundation in the firmware for now and will add a proper API via a CF worker during build week.
+I study Japanese and use many services to learn Kanji, vocabulary and grammar every day. As such, for the white tiles, I added tiles to notify me when I need to do some work on these services (WaniKani and Anki). I have my own dashboard for learning Japanese, so I added an API to it and the Pico 2 WH fetches my Anki and WaniKani data from it every 5 minutes. The WK LESSONS tile lights up if I haven't done my 10 daily lessons, and RAIN TODAY checks Open-Meteo for BRNO and lights up above 0.5 milimeters.
 
 ## How it was made
 
@@ -62,7 +63,7 @@ I made the PCB itself in KiCad and used Fusion for the enclosure, a couple issue
 - pcb/gerbers has all gerber and drill files + a zip for them
 - cad has the .f3d file for Fusion and a .step file
 - stl has the exported printable parts
-- firmware/ contains the CircuitPython firmware and firmware/lib/ has the needed libraries (adafruit requests)
+- firmware/ contains the CircuitPython firmware and firmware/lib/ has the needed libraries (adafruit requests and adafruit_connection_manager)
 - images/ contains renders, screenshots and the printable label sheet
 
 ## Bill of materials
@@ -92,17 +93,17 @@ I made the PCB itself in KiCad and used Fusion for the enclosure, a couple issue
 | Shipping (estimate) | | | | $10.00 |
 | **Total** | | | | **$37.66** |
 
-The RPi Pico WH isn't included as I already own it. The order quantities are higher than the PCB technically needs as GM Electronic has minimum order quantities. 3D Printed parts will be printed by me at school. The total exceeds tier 1 funding, so I will cover the rest myself.
+The RPi Pico 2 WH isn't included as I already own it. The order quantities are higher than the PCB technically needs as GM Electronic has minimum order quantities. 3D Printed parts were printed by me at school. The total exceeds tier 1 funding, so I will cover the rest myself.
 
 ## Assembly
 
 1. Order the PCB from JLCPCB using the exported gerber files and order the parts from your preferred electronics retailer.
 2. Solder the back parts first (DIP sockets, resistors, transistors, capacitors, diode)
 3. Solder the RPi Pico sockets on the back, make sure the USB points to the right board edge.
-4. Solder the front LEDs, display pins, speaker and buttons.
+4. Solder the front LEDs, 5 pin J3 socket on the front side, speaker and buttons.
 5. Put the 74HC595 shift registers into their sockets and plug in the pico.
 6. Flash CircuitPython to the pico.
-7. Solder the straight header on the display module making sure the pins point out the back. The support post's pin should be in the module's corner hole. Plug the module into the pins.
+7. Solder the straight header on the display module making sure the pins point out the back. The support post's pin should be in the module's corner hole. Plug the display module into the J3 socket.
 8. Print the bezel face down, the back cover plate down and diffusers in white PLA.
 9. Print the label sheet at 100% scale. Cut the labels out and secure them in the bezel cells.
 10. Put the 3 button plungers into button holes from the inside.
@@ -110,10 +111,10 @@ The RPi Pico WH isn't included as I already own it. The order quantities are hig
 
 ## Firmware
 
-1. Download CircuitPython for the RPi Pico WH
+1. Download CircuitPython for the RPi Pico 2 W
 2. Hold BOOTSEL on the Pico, plug it in and drag the downloaded .uf2 onto it.
 3. When you see the CIRCUITPY drive, copy over code.py, tiles.py and the lib folder.
-4. Rename settings.toml.example to settings.toml and fill it in, making sure you also put it on the CIRCUITPY drive.
+4. Rename settings.toml.example to settings.toml and fill it in, making sure you also put it on the CIRCUITPY drive. STATS_ config values are optional and will only affect WaniKani and Anki related tiles.
 
 ## Controls
 
