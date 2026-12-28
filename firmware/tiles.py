@@ -27,6 +27,7 @@ last_flash = 0
 last_ring = 0
 
 def setup():
+    shift_out([False] * 12)
     oe.value = False
 
 def shift_out(tiles):

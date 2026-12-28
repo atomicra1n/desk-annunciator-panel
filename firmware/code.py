@@ -4,6 +4,7 @@ import pwmio
 import time
 import os
 import tiles
+import json
 
 # wifi
 import wifi
@@ -68,25 +69,24 @@ def disp_number(start_digit, text):
                 # resend previous digit with dot 
                 prev = text[text.index('.') - 1]
                 if prev.isdigit():
-                    disp_send(pos - 1, int(prev) | 0x80)
+                    disp_send(10 - pos, int(prev) | 0x80)
         elif ch == ' ':
-            disp_send(pos, 0x0F)
+            disp_send(9 - pos, 0x0F)
             pos = pos + 1
         elif ch.isdigit():
-            disp_send(pos, int(ch))
+            disp_send(9 - pos, int(ch))
             pos = pos + 1
 
 def show_readings(cpm, usvh):
     # cpm on digits 1-4, usvh on 5-8
-    cpm_str = str(int(cpm)).rjust(4)
-    disp_number(1, cpm_str)
+    disp_number(1, "{:4d}".format(int(cpm)))
 
     if usvh < 10:
-        usv_str = "{:.2f}".format(usvh)
+        usv_str = "{:5.2f}".format(usvh)
     elif usvh < 100:
-        usv_str = "{:.1f}".format(usvh)
+        usv_str = "{:5.1f}".format(usvh)
     else:
-        usv_str = str(int(usvh)).rjust(4)
+        usv_str = "{:4d}".format(int(usvh))
     disp_number(5, usv_str)
 
 # sounds are just simple beeps for now
@@ -108,14 +108,18 @@ def click():
 
 # config from settings.toml
 GEIGER_IP = os.getenv("GEIGER_IP", "")
-DEMO_MODE = os.getenv("DEMO_MODE", "1") == "1"
+DEMO_MODE = str(os.getenv("DEMO_MODE", "1")) == "1"
+STATS_URL = os.getenv("STATS_URL", "")
+STATS_ID = os.getenv("STATS_ID", "")
+STATS_SECRET = os.getenv("STATS_SECRET", "")
 
 # geiger alarms config
 RAD_HIGH = 0.5 # usvh
 RAD_HIHI = 2.0  # usvh
 HV_LOW = 350   # volts, below this is considered hv fault
 HV_HIGH = 450
-RATE_THRESH = 100 # cpm jump in one reading
+RATE_THRESH = 20 # cpm jump in one reading
+WK_GOAL = 10 # lessons per day
 
 # connect wifi
 def wifi_connect():
@@ -144,16 +148,28 @@ no_count_since = 0
 
 def poll_geiger():
     global last_geiger
-    if not requests or not GEIGER_IP:
+    if not pool or not GEIGER_IP:
         return None
+    s = pool.socket(pool.AF_INET, pool.SOCK_STREAM)
     try:
-        r = requests.get("http://" + GEIGER_IP + "/api/data", timeout=5)
-        data = r.json()
-        r.close()
-        last_geiger = data
-        return data
-    except:
+        s.settimeout(3)
+        s.connect((GEIGER_IP, 80))
+        # send it in one go
+        s.send(b"GET /api/data HTTP/1.0\r\n\r\n")
+        buf = bytearray(256)
+        reply = b""
+        while True:
+            n = s.recv_into(buf)
+            if n == 0:
+                break
+            reply += bytes(buf[:n])
+        last_geiger = json.loads(str(reply.split(b"\r\n\r\n", 1)[1], "utf-8"))
+        return last_geiger
+    except Exception as e:
+        print("geiger failed:", e)
         return None
+    finally:
+        s.close()
 
 def check_rain():
     # open-meteo free api
@@ -167,18 +183,35 @@ def check_rain():
         r.close()
         precip = data["daily"]["precipitation_sum"][0]
         return precip > 0.5  # more than 0.5mm = rain
-    except:
+    except Exception as e:
+        print("rain failed:", e)
         return False
-
-# tbd wanikani check via cloudflare worker
-# will be setup during build week when i can properly test
-def check_wk():
-    return 0, 0 # no pending reviews or lessons
-
-# tbd anki check via ankiconnect
-# will be setup during build week when i can properly test
-def check_anki():
-    return 0  # no due cards
+    
+def check_study():
+    if not requests or not STATS_URL:
+        return None
+    try:
+        r = requests.get(
+            STATS_URL,
+            headers={"CF-Access-Client-Id": STATS_ID, "CF-Access-Client-Secret": STATS_SECRET},
+            timeout=10,
+        )
+        if r.status_code != 200:
+            print("study failed, status:", r.status_code)
+            r.close()
+            return None
+        data = r.json()
+        r.close()
+        wk = data["wanikani"]
+        reviews = wk["reviews_available"] or 0
+        lessons = wk["lessons_available"] or 0
+        done = wk["lessons_done_today"] or 0
+        anki = data["anki"]["reviews_due"] or 0
+        print("wk reviews:", reviews, "lessons:", lessons, "done:", done, "anki:", anki)
+        return reviews, lessons, done, anki
+    except Exception as e:
+        print("study failed:", e)
+        return None
 
 # -----
 
@@ -186,12 +219,13 @@ tiles.setup()
 disp_setup()
 click()
 
-has_wifi = wifi_connect()
+has_wifi = DEMO_MODE or wifi_connect()
 
-if DEMO_MODE or not has_wifi:
-    if not DEMO_MODE:
-        print("no wifi, falling back to demo")
-    DEMO_MODE = True
+while not has_wifi:
+    print("no wifi, trying again in 10 seconds")
+    tiles.shift_out([i == 5 for i in range(12)]) # COMM LOST
+    time.sleep(10)
+    has_wifi = wifi_connect()
 
 print("annunciator panel")
 if DEMO_MODE:
@@ -214,7 +248,10 @@ demo_tile = -1
 
 # timer for non demo mode
 poll_timer = time.monotonic()
-rain_timer = time.monotonic()
+rain_timer = time.monotonic() - 600
+fails = 0
+prev_cpm = None
+wk_timer = time.monotonic() - 600
 rain_alarm = False
 POLL_INTERVAL = 5 # seconds
 RAIN_INTERVAL = 600 # check rain every 10 min
@@ -247,10 +284,14 @@ while True:
             data = poll_geiger()
 
             if data is None:
-                # cant reach geiger
-                tiles.set_condition(5, True) # COMM LOST
-                tiles.set_condition(7, True) # API ERROR
+                fails = fails + 1
+                if fails % 12 == 0 and not wifi.radio.connected:
+                    wifi_connect()
+                if fails >= 3:
+                    tiles.set_condition(5, True) # COMM LOST
+                    tiles.set_condition(7, True) # API ERROR
             else:
+                fails = 0
                 tiles.set_condition(5, False)
                 tiles.set_condition(7, False)
 
@@ -262,7 +303,9 @@ while True:
                 # rad alarms
                 tiles.set_condition(0, usvh > RAD_HIGH) # RAD HIGH
                 tiles.set_condition(1, usvh > RAD_HIHI) # RAD HI-HI
-                tiles.set_condition(4, cpm > RATE_THRESH) # RATE RISE
+                if prev_cpm is not None:
+                    tiles.set_condition(4, cpm - prev_cpm > RATE_THRESH) # RATE RISE
+                prev_cpm = cpm
 
                 # hv fault
                 tiles.set_condition(2, hv < HV_LOW or hv > HV_HIGH)
@@ -271,7 +314,7 @@ while True:
                 if total == prev_total:
                     if no_count_since == 0:
                         no_count_since = now
-                    elif now - no_count_since > 30:
+                    elif now - no_count_since > 60:
                         tiles.set_condition(3, True) # TUBE FAIL
                 else:
                     no_count_since = 0
@@ -291,13 +334,15 @@ while True:
             rain_alarm = check_rain()
             tiles.set_condition(11, rain_alarm)  # RAIN TODAY
 
-        # tbd wk and anki checks
-        # wk_rev, wk_les = check_wk()
-        # tiles.set_condition(8, wk_rev > 0)
-        # tiles.set_condition(9, wk_les < 10)  # less than daily lesson target
-        # anki_due = check_anki()
-        # tiles.set_condition(10, anki_due > 0)
-        # not very testable right now so will be built alongside the api during build week :)
+        # wanikani and anki check every 5 minutes
+        if now - wk_timer > 300:
+            wk_timer = now
+            study = check_study()
+            if study:
+                reviews, lessons, done, anki = study
+                tiles.set_condition(8, reviews > 0) # WK REVIEWS
+                tiles.set_condition(9, lessons > 0 and done < WK_GOAL) # WK LESSONS
+                tiles.set_condition(10, anki > 0) # ANKI DUE
 
     # buttons
     a = btn_ack.value
@@ -329,7 +374,7 @@ while True:
         show_readings(cpm, usvh)
 
     # horn when something is flashing
-    if tiles.any_flashing() and not test_held:
+    if "FLASH" in tiles.states[:8] and not test_held:
         horn()
 
     time.sleep(0.05)
